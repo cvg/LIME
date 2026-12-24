@@ -28,6 +28,7 @@ demo = [
     "trimesh>=4.0",
     "viser>=1.0.24",
 ]
+train = ["deepspeed==0.18.9"]
 dev = ["pytest>=8.0"]
 
 [tool.setuptools.packages.find]
@@ -35,3 +36,4 @@ include = ["lime_camera*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]

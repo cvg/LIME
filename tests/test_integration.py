@@ -87,6 +87,17 @@ def test_image_budget_comes_from_the_checkpoint(model):
     assert inputs["image_grid_thw"][0].tolist() == [1, 24, 32]
 
 
+def test_tokens_match_training_apart_from_the_final_newline(model):
+    from train.dataset import training_messages
+    backbone = model.backbone
+    generation = backbone.generate(IMAGE, "Find my bike.")
+    training = backbone.processor.apply_chat_template(
+        training_messages(str(IMAGE), "Find my bike.", generation.text),
+        tokenize=True, return_dict=True, return_tensors="pt")["input_ids"][0].tolist()
+    assert training[:-1] == generation.full_ids[0].tolist()
+    assert backbone.processor.tokenizer.decode(training[-1]) == "\n"
+
+
 def test_head_sees_the_pre_norm_tensor(model):
     hidden = model.backbone.generate(IMAGE, "Find my bike.").hidden
     # Pre-norm activations run around 5 on this checkpoint; post-norm around 2.
@@ -102,6 +113,64 @@ def test_cached_hidden_states_match_a_full_forward(model):
     # 8% on the final token. In float32, they agree to about 3e-6.
     assert (cached - full).norm() / full.norm() < 0.1
     assert (cached[:, -1] - full[:, -1]).norm() / full[:, -1].norm() < 0.15
+
+
+def training_sample(model, tmp_path, gain):
+    from train.dataset import PoseDataset
+    pair = {"image": str(IMAGE), "gain": gain, "intents": [{"t": "Find my bike."}],
+            "start_pose_w2c": [1, 0, 0, 0, 0, 0, 0], "end_pose_w2c": [1, 0, 0, 0, 0, 0, -1]}
+    path = tmp_path / "train.jsonl"
+    path.write_text(json.dumps(pair) + "\n")
+    return PoseDataset(path, model.backbone.processor)[0]
+
+
+def test_training_samples_extend_the_inference_prompt(model, tmp_path):
+    backbone = model.backbone
+    generation = backbone.generate(IMAGE, "Find my bike.")
+    sample = training_sample(model, tmp_path, generation.text)
+    tokens = sample["input_ids"][0].tolist()
+    assert tokens[:-1] == generation.full_ids[0].tolist()
+
+    prompt = generation.inputs["input_ids"].shape[1]
+    labels = sample["labels"][0]
+    assert (labels[:prompt] == -100).all()
+    assert labels[prompt:].tolist() == tokens[prompt:]
+    assert backbone.processor.tokenizer.decode(labels[prompt:]) == generation.text + "<|im_end|>\n"
+    assert sample["gt_pose9"].tolist() == [[0, 0, 1, 1, 0, 0, 0, 1, 0]]
+    assert sample["pixel_values"].equal(generation.inputs["pixel_values"].cpu())
+
+
+def test_training_conditions_on_the_same_hidden_states_as_inference(model, tmp_path):
+    import torch
+
+    from lime_camera.pose import PoseNorm
+    from train.dataset import Collator
+    from train.model import TrainingModel
+
+    backbone = model.backbone
+    generation = backbone.generate(IMAGE, "Find my bike.")
+    sample = training_sample(model, tmp_path, generation.text)
+    batch = Collator(backbone.processor.tokenizer.pad_token_id)([sample])
+    batch = {k: v.to(backbone.device) for k, v in batch.items()}
+    stats = PoseNorm.from_file(Path(CHECKPOINT) / "pose_norm_stats.json")
+    training = TrainingModel(backbone.model, model.flow_head, stats).to(backbone.device).eval()
+
+    seen = {}
+    forward = model.flow_head.forward
+    model.flow_head.forward = lambda hidden, *a, **k: (seen.update(hidden=hidden),
+                                                       forward(hidden, *a, **k))[1]
+    try:
+        with torch.inference_mode():
+            outputs = training(**batch)
+    finally:
+        del model.flow_head.forward
+    assert torch.isfinite(outputs["loss"])
+    # A trained checkpoint on text it wrote itself: the text loss has to be small.
+    assert outputs["lm_loss"] < 0.5
+    # Everything before the training-only final newline, within bf16 rounding.
+    cached, trained = generation.hidden[0].float(), seen["hidden"][0, :-1].float()
+    assert trained.shape == cached.shape
+    assert (cached - trained).norm() / trained.norm() < 0.1
 
 
 def test_cli_writes_json_to_stdout():

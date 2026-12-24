@@ -55,6 +55,7 @@
 - 🔧 [Setup](#setup) — Create the environment and download the weights.
 - 🚀 [Prediction](#prediction) — Predict camera motion from an image and an intent.
 - 🖥️ [Interactive Demo](#interactive-demo) — Try intents in the browser and see the predicted cameras in 3D.
+- 🏋️ [Training](train/README.md) — Train LIME from Qwen3-VL-4B on your own data.
 
 ## Setup
 
@@ -174,7 +175,7 @@ The scene folder needs `iphone/rgb/<frame>.jpg`, `iphone/pose_intrinsic_imu.json
 ## ✅ TODO
 - [x] Inference code and the `lime_v1` weights.
 - [x] Interactive demo.
-- [ ] Training code.
+- [x] [Training code](train/README.md).
 - [ ] Data generation pipeline.
 
 ## 📜 License

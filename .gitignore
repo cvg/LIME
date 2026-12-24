@@ -15,3 +15,4 @@ build/
 weights/
 # left by an interrupted 'conda env create'
 condaenv.*.requirements.txt
+outputs/
